@@ -1,0 +1,8 @@
+# Keep the Docker build context small and deterministic: only the files the
+# Dockerfile copies are needed, never local build outputs or git metadata.
+.git
+.github
+dist
+work
+bundle
+smoke-test/target

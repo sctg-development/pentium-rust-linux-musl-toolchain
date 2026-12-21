@@ -1,0 +1,9 @@
+# Local build outputs of scripts/build-toolchain.sh and scripts/package.sh.
+/dist/
+/work/
+/bundle/
+/smoke-test/target/
+# macOS Finder metadata
+.DS_Store
+# Python bytecode written by py_compile / the manifest writer
+__pycache__/

@@ -1,0 +1,26 @@
+# Dependabot keeps the SHA-pinned actions and the digest-pinned Ubuntu base
+# image current. Toolchain components (Rust, probe-rs, ...) are pinned in
+# toolchain/versions.env and bumped by hand on purpose: each bump changes
+# what ships to the firmware developers and needs a CHANGELOG entry.
+version: 2
+updates:
+  # Rewrites the pinned SHAs and their `# vX.Y.Z` comments together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # One PR for all action bumps: they are reviewed and tested together.
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  # Updates the sha256 digest of ubuntu:26.04 in both FROM lines of the
+  # Dockerfile (security fixes of the base image), never the 26.04 tag itself.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: docker

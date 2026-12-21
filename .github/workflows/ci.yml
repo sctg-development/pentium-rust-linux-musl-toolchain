@@ -1,0 +1,415 @@
+# Build, smoke-test, package and attest the i586 (no SSE) Rust toolchain
+# bundle on every supported host; the smoke test builds a binary with the
+# freshly extracted archive and fails if it contains SSE/SSE2/CMOV; on a `vX.Y.Z` tag, also publish the GitHub release and the
+# multi-platform Docker image.
+#
+# Supply-chain rules applied throughout:
+# * every third-party action is pinned to a full commit SHA (the tag is in
+#   the trailing comment; Dependabot keeps both up to date);
+# * the default token is read-only, jobs widen it only where needed;
+# * every published binary (archives, SHA256SUMS, Docker image) gets a SLSA
+#   build-provenance attestation, verifiable with `gh attestation verify`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push on the same branch makes the running build pointless; release
+# tags are never cancelled so that a release cannot end up half-published.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Fast gate: pins, tag/VERSION/CHANGELOG consistency and script lint, so
+  # that a typo fails in seconds instead of after an hour of compilation.
+  # ---------------------------------------------------------------------------
+  check:
+    name: Check pins and scripts
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # persist-credentials: false keeps the token out of .git/config: no step
+      # of this workflow needs to push, and a leaked token is worth nothing.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # TAG is empty on branch and PR builds: only the pins are checked then.
+      - name: Check pins (and the release tag on tag pushes)
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: scripts/check-pins.sh "$TAG"
+
+      - name: Compute the bundle version
+        id: version
+        # Tags publish X.Y.Z; any other build is a pre-release of the next
+        # version, suffixed with the commit so that archives are traceable.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(tr -d ' \r\n' < VERSION)-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Bundle version: $version" >> "$GITHUB_STEP_SUMMARY"
+
+      # The scripts run on five hosts through Bash 3.2 (macOS) to Git Bash;
+      # shellcheck catches the portability traps before an hour of CI is spent.
+      - name: Lint shell scripts
+        # shellcheck ships with the Ubuntu runner images; install it only if
+        # a future image drops it.
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
+          shellcheck -x -P SCRIPTDIR scripts/*.sh env/env.sh
+
+# The writer only runs after an hour-long build; catch syntax errors now.
+      - name: Check the manifest writer compiles
+        run: python3 -m py_compile scripts/write_manifest.py
+
+  # ---------------------------------------------------------------------------
+  # One native build per host. Cross-compiling the host tools is avoided on
+  # purpose: native builds let the smoke test run the very binaries shipped.
+  # ---------------------------------------------------------------------------
+  # A failure here (for example an upstream rust-std layout change) is the
+  # early warning that cross-linking without a C toolchain stopped working.
+  build:
+    name: Bundle ${{ matrix.host }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+# Downloading Rust and compiling cargo-binutils takes 5-15 min; the
+# timeout only guards against a hung download or a stuck linker.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write      # OIDC token for the Sigstore signing certificate
+      attestations: write  # store the attestation in the repository
+# fail-fast off: a failure on one host must not hide the state of the
+# others (useful when a runner image changes under us).
+    strategy:
+      fail-fast: false
+      matrix:
+# Runner labels verified against actions/runner-images on 2026-12-21.
+# macos-15-intel is the last Intel macOS image; macos-latest is arm64.
+        include:
+          - host: x86_64-apple-darwin
+            runner: macos-15-intel
+          - host: aarch64-apple-darwin
+            runner: macos-latest
+          - host: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - host: x86_64-unknown-linux-gnu
+            runner: ubuntu-26.04
+          - host: aarch64-unknown-linux-gnu
+            runner: ubuntu-26.04-arm
+    defaults:
+      run:
+        # Git Bash on Windows: the same scripts run on every host.
+        shell: bash
+# Read by build-toolchain.sh (--version) and write_manifest.py (commit).
+    env:
+      BUNDLE_VERSION: ${{ needs.check.outputs.version }}
+      GIT_COMMIT: ${{ github.sha }}
+      # Windows tools are linked by the MSVC toolchain of the runner and the
+      # i586 output is linked by rust-lld, so no extra compiler is installed
+      # on any host: this matrix needs no per-OS package step, on purpose.
+    steps:
+      # Same checkout as in `check`: the scripts and smoke-test project come
+      # from the tagged commit, never from the runner.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Directories live under RUNNER_TEMP, outside the checkout, so that
+      # nothing built can leak into the repository tree or the Docker context.
+      - name: Prepare directories
+        # RUNNER_TEMP is a Windows path on Windows; Bash wants a POSIX one.
+        run: |
+          temp="$RUNNER_TEMP"
+          if command -v cygpath >/dev/null; then temp="$(cygpath -u "$RUNNER_TEMP")"; fi
+          {
+            echo "BUNDLE_DIR=$temp/bundle"
+            echo "WORK_DIR=$temp/work"
+            echo "EXTRACT_DIR=$temp/extract"
+          } >> "$GITHUB_ENV"
+
+# The longest step (rustup download + cargo-binutils). No build cache on purpose:
+# release archives are always built from scratch from pinned sources.
+      - name: Build the bundle
+        run: scripts/build-toolchain.sh --prefix "$BUNDLE_DIR" --work "$WORK_DIR" --version "$BUNDLE_VERSION"
+
+# package.sh prints the archive path; it is exposed as a step output so
+# that the following steps never guess file names.
+      # One archive per host, named <product>-<version>-<rust triple>. The
+      # triple is the HOST triple (where the compiler runs); every archive
+      # produces the same i586-unknown-linux-musl output.
+      - name: Package
+        id: package
+        run: |
+          archive="$(scripts/package.sh "$BUNDLE_DIR" dist)"
+          echo "archive=dist/$(basename "$archive")" >> "$GITHUB_OUTPUT"
+          echo "base=$(basename "$archive" | sed -E 's/\.(tar\.xz|zip)$//')" >> "$GITHUB_OUTPUT"
+          # Free the runner disk before extracting a second copy.
+          rm -rf "$WORK_DIR" "$BUNDLE_DIR"
+
+      - name: Smoke-test the extracted archive
+        # Extracting to another directory proves relocatability and tests
+        # exactly what users download, not the build tree. This is also the
+        # gate of the product promise: the script builds a reference program
+        # with the archive and fails if the i586 binary is not a static
+        # 32-bit ELF or holds any SSE/SSE2/CMOV instruction, which the
+        # Geode LX800 and old Celerons cannot execute. On the Linux x64
+        # runner the binary is executed too (kernel 32-bit compat layer);
+        # on every other host it can only be inspected, not run.
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          BASE: ${{ steps.package.outputs.base }}
+        run: |
+          mkdir -p "$EXTRACT_DIR"
+          case "$ARCHIVE" in
+            *.zip) 7z x -bd -o"$(cygpath -w "$EXTRACT_DIR")" "$ARCHIVE" >/dev/null ;;
+            *)     tar -xJf "$ARCHIVE" -C "$EXTRACT_DIR" ;;
+          esac
+          scripts/smoke-test.sh "$EXTRACT_DIR/$BASE"
+          native="$EXTRACT_DIR/$BASE"
+          if command -v cygpath >/dev/null; then native="$(cygpath -w "$native")"; fi
+          echo "EXTRACTED_NATIVE=$native" >> "$GITHUB_ENV"
+
+# The bash smoke test covered env.sh; the two Windows-only activation
+# scripts are exercised here in their own shells.
+      - name: Activation script (PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . (Join-Path $env:EXTRACTED_NATIVE 'env.ps1')
+          rustc -vV
+          if ($LASTEXITCODE) { exit 1 }
+          cargo objdump --version
+          if ($LASTEXITCODE) { exit 1 }
+          if ($env:CARGO_TARGET_I586_UNKNOWN_LINUX_MUSL_LINKER -ne 'rust-lld') { exit 1 }
+
+      - name: Activation script (cmd.exe)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%EXTRACTED_NATIVE%\env.cmd"
+          rustc -vV || exit /b 1
+          cargo objdump --version || exit /b 1
+          if not "%CARGO_TARGET_I586_UNKNOWN_LINUX_MUSL_LINKER%"=="rust-lld" exit /b 1
+          echo Bundle %PENTIUM_TOOLCHAIN_VERSION%
+
+# One artifact per host; the release job merges them by name pattern.
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.host }}
+          path: dist/*
+          if-no-files-found: error
+          # The archive is already xz/zip compressed.
+          compression-level: 0
+
+# The attestation binds the archive's sha256 to this repository, commit,
+# workflow and run; users check it with `gh attestation verify`.
+      - name: Attest build provenance
+        # Pull requests (possibly from forks) get no OIDC token; every other
+        # build is attested, so even a main-branch artifact can be verified.
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.archive }}
+
+  # ---------------------------------------------------------------------------
+  # GitHub release (tags only), once every host built and passed its tests.
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write      # create the release and upload assets
+      id-token: write
+      attestations: write
+    steps:
+      # Only CHANGELOG.md is needed (release notes); gh uses GH_TOKEN, so
+      # the checkout credentials can still be dropped.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+# merge-multiple flattens the five bundle-<host> artifacts into dist/,
+# which is possible because every file name already contains the host.
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+
+      - name: Combined checksum file
+        # One SHA256SUMS for the whole release; re-verified here so that a
+        # corrupted artifact transfer cannot be published.
+        working-directory: dist
+        run: |
+          cat ./*.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          ls -l
+
+      - name: Attest the checksum file
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/SHA256SUMS
+
+# awk instead of a changelog action: one less third-party dependency
+# for a ten-line text extraction.
+      - name: Release notes from CHANGELOG.md
+        # Copy the "## [X.Y.Z]" section (check-pins.sh guaranteed it exists).
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          v="${VERSION#v}"
+          awk -v v="$v" '
+            $0 ~ "^## \\[" v "\\]" { keep = 1; next }
+            keep && /^## \[/       { exit }
+            keep                   { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+# --verify-tag makes gh fail instead of silently creating a tag when the
+# pushed tag is missing; the glob list covers both archive formats, the
+# per-archive .sha256 files and the combined SHA256SUMS.
+      - name: Publish the release
+        # The gh CLI (preinstalled) avoids a third-party release action.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag \
+            --title "Pentium Rust Linux musl toolchain ${TAG#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/*.tar.xz dist/*.zip dist/*.sha256 dist/SHA256SUMS
+
+  # ---------------------------------------------------------------------------
+  # Docker image (tags only). The image build itself is delegated to the
+  # organisation's reusable workflow; these two probes decide whether its
+  # runners must first be cleaned up.
+  # ---------------------------------------------------------------------------
+# Both architectures are probed because the amd64 and arm64 runner
+# images do not ship the same preinstalled software, hence not the same
+# free space. The steps are shared through a YAML anchor (supported by
+# GitHub Actions) so the two probes cannot drift apart.
+  disk-amd64:
+    name: Disk space probe (amd64)
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    outputs:
+      short: ${{ steps.probe.outputs.short }}
+    steps: &disk-probe-steps
+      - name: Measure free space for Docker
+        id: probe
+        # The image build needs about 6 GB (Rust toolchain, cargo-binutils
+        # build tree, layer export, build cache). Cleaning the runner costs several
+        # minutes, so it is requested only below a 20 GiB safety margin. A
+        # fresh runner of the same image is measured, which is what the
+        # reusable workflow will get.
+        run: |
+          avail_kb="$(df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2 {print $4}')"
+          [ -n "$avail_kb" ] || avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"
+          avail_gib=$((avail_kb / 1024 / 1024))
+          short=false
+          if [ "$avail_gib" -lt 20 ]; then short=true; fi
+          echo "Free space: ${avail_gib} GiB, cleanup needed: $short" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+
+  disk-arm64:
+    name: Disk space probe (arm64)
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04-arm
+    outputs:
+      short: ${{ steps.probe.outputs.short }}
+    steps: *disk-probe-steps
+
+# Publishes sctg/pentium-rust-linux-musl-toolchain:X.Y.Z and :latest.
+  docker:
+    name: Docker image
+    # Waiting for the host builds means a broken pin never reaches Docker Hub.
+    needs: [check, build, disk-amd64, disk-arm64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    # GitHub validates the permissions requested by *every* job of a called
+    # workflow, including its optional binary-release job, so the caller must
+    # grant them even though that job is disabled here (extract-binary off).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+# Reusable workflow (job-level `uses`), not a step action: it runs its
+# own amd64/arm64 build jobs and a merge job, and exposes the digest of
+# the merged multi-platform manifest as the `image-digest` output.
+    uses: sctg-development/build-multi-arch-docker-action/.github/workflows/build.yml@23672aaf1d55a3e02da758eeac1cdd0a59f65da8 # v2
+    with:
+      dockerfile: Dockerfile
+      image: sctg/pentium-rust-linux-musl-toolchain
+# Unique per run so that concurrent tag pipelines never exchange digests.
+      artifact-prefix: toolchain-${{ github.run_id }}
+      # docker/metadata-action syntax: X.Y.Z from the git tag, plus latest.
+      tags: |
+        type=semver,pattern={{version}}
+        type=raw,value=latest
+# The Docker context has no .git: the version and commit are passed in so
+# that the bundle inside the image has the same VERSION and MANIFEST.json
+# metadata as the host archives of the same release.
+      build-args: |
+        BUNDLE_VERSION=${{ needs.check.outputs.version }}
+        GIT_COMMIT=${{ github.sha }}
+# true only when a probe measured less than 20 GiB free (see above).
+      cleanup: ${{ needs.disk-amd64.outputs.short == 'true' || needs.disk-arm64.outputs.short == 'true' }}
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      # The reusable workflow names its secret DOCKER_PASSWORD; the
+      # organisation stores a Docker Hub personal access token as DOCKER_PAT.
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PAT }}
+
+# Separate job because the reusable workflow does not attest the image
+# itself (its `attest` input only covers extracted binaries) and a
+# caller cannot append steps to a called workflow's jobs.
+  docker-attest:
+    name: Attest the Docker image
+    needs: docker
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write  # storage record linking the attestation to Docker Hub
+    steps:
+      - name: Log in to Docker Hub
+        # push-to-registry stores the attestation next to the image, which
+        # requires write access to the repository on Docker Hub.
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PAT }}
+
+      - name: Attest build provenance
+        # image-digest is the digest of the multi-platform manifest list
+        # (output of the reusable workflow's merge job), so the attestation
+        # covers both architectures and every tag pointing at it.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: index.docker.io/sctg/pentium-rust-linux-musl-toolchain
+          subject-digest: ${{ needs.docker.outputs.image-digest }}
+          push-to-registry: true

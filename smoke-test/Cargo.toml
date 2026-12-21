@@ -1,0 +1,16 @@
+# Minimal std program used by scripts/smoke-test.sh to prove that the bundle
+# can build, link and audit an i586 binary. It deliberately has NO
+# dependency: the test must work offline and must not break when a crate is
+# yanked. The release profile mirrors the one of spotsulf (LTO, one codegen
+# unit) so that the generated code is representative of the real product.
+[package]
+name = "smoke-i586"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1

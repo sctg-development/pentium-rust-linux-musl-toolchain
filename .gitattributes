@@ -1,0 +1,7 @@
+# Shell scripts must keep LF endings even when checked out on Windows
+# (Git Bash refuses "\r" in shebang lines and `set -o pipefail\r`).
+*.sh   text eol=lf
+*.py   text eol=lf
+# cmd.exe mis-parses labels and `set /p` with LF-only files: force CRLF.
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf

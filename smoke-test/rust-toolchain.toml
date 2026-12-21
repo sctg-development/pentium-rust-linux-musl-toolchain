@@ -1,0 +1,10 @@
+# Documents the compiler this project is built with. The bundle does not use
+# rustup (its rust/bin is first in PATH), so this file only matters when the
+# project is built with a regular rustup installation; scripts/check-pins.sh
+# keeps it in sync with toolchain/versions.env. The spotsulf repository
+# should carry the same file.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools", "rust-src"]
+targets = ["i586-unknown-linux-musl"]
+profile = "minimal"
