@@ -62,7 +62,7 @@ verify it (next section), extract it anywhere, then activate it in your shell.
 
 ```sh
 # macOS / Linux
-V=0.1.0
+V=0.1.1
 T=aarch64-apple-darwin        # see the table above
 gh release download "v$V" -R sctg-development/pentium-rust-linux-musl-toolchain \
   -p "pentium-rust-linux-musl-toolchain-$V-$T.tar.xz*"
@@ -73,7 +73,7 @@ rustc -vV && echo "$PENTIUM_TARGET"
 
 ```powershell
 # Windows (PowerShell), after extracting the zip to C:\tools
-. C:\tools\pentium-rust-linux-musl-toolchain-0.1.0-x86_64-pc-windows-msvc\env.ps1
+. C:\tools\pentium-rust-linux-musl-toolchain-0.1.1-x86_64-pc-windows-msvc\env.ps1
 # cmd.exe: call C:\tools\...\env.cmd
 ```
 
@@ -85,17 +85,17 @@ macOS: the binaries are not notarised. After a *browser* download, run
 
 ```sh
 # 1. Provenance: the archive was built by this repository's CI.
-gh attestation verify pentium-rust-linux-musl-toolchain-0.1.0-aarch64-apple-darwin.tar.xz \
+gh attestation verify pentium-rust-linux-musl-toolchain-0.1.1-aarch64-apple-darwin.tar.xz \
   --repo sctg-development/pentium-rust-linux-musl-toolchain
 
 # 2. Integrity of the download (Linux: sha256sum, macOS: shasum -a 256).
-sha256sum -c pentium-rust-linux-musl-toolchain-0.1.0-aarch64-apple-darwin.tar.xz.sha256
+sha256sum -c pentium-rust-linux-musl-toolchain-0.1.1-aarch64-apple-darwin.tar.xz.sha256
 
 # 3. Integrity of every extracted file.
-cd ~/opt/pentium-rust-linux-musl-toolchain-0.1.0-aarch64-apple-darwin && sha256sum -c --quiet SHA256SUMS
+cd ~/opt/pentium-rust-linux-musl-toolchain-0.1.1-aarch64-apple-darwin && sha256sum -c --quiet SHA256SUMS
 
 # Docker image (multi-platform manifest digest).
-gh attestation verify oci://index.docker.io/sctg/pentium-rust-linux-musl-toolchain:0.1.0 \
+gh attestation verify oci://index.docker.io/sctg/pentium-rust-linux-musl-toolchain:0.1.1 \
   --repo sctg-development/pentium-rust-linux-musl-toolchain
 ```
 
@@ -140,7 +140,7 @@ that rustup users get the same compiler as the bundle.
 ## Docker
 
 ```sh
-docker run --rm -v "$PWD":/work sctg/pentium-rust-linux-musl-toolchain:0.1.0 \
+docker run --rm -v "$PWD":/work sctg/pentium-rust-linux-musl-toolchain:0.1.1 \
   cargo build --release --target i586-unknown-linux-musl --features pc104,optolink
 ```
 

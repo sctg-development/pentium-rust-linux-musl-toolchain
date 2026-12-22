@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (see "Versioning" in README.md).
 The release workflow publishes the section whose heading matches the tag.
 
+## [0.1.1] - 2026-12-22
+
+### Changed
+
+- Documentation, image label and file comments now name the analyser platforms
+  by generation (gen2, gen3). The toolchain itself is unchanged: same Rust,
+  cargo-binutils and target as 0.1.0.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
