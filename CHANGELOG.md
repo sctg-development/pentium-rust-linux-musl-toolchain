@@ -37,3 +37,4 @@ The release workflow publishes the section whose heading matches the tag.
   (linux/amd64, linux/arm64), attested.
 
 [0.1.0]: https://github.com/sctg-development/pentium-rust-linux-musl-toolchain/releases/tag/v0.1.0
+[0.1.1]: https://github.com/sctg-development/pentium-rust-linux-musl-toolchain/releases/tag/v0.1.1
