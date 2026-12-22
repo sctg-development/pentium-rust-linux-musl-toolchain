@@ -52,7 +52,7 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 
 ARG BUNDLE_VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="Pentium Rust Linux musl toolchain" \
-      org.opencontainers.image.description="Pinned Rust for i586-unknown-linux-musl (no SSE/SSE2) with cargo-binutils, to build spotsulf for the legacy NOVASULF hardware" \
+      org.opencontainers.image.description="Pinned Rust for i586-unknown-linux-musl (no SSE/SSE2) with cargo-binutils, to build spotsulf for the legacy gen2/gen3 hardware" \
       org.opencontainers.image.source="https://github.com/sctg-development/pentium-rust-linux-musl-toolchain" \
       org.opencontainers.image.licenses="MIT AND Apache-2.0" \
       org.opencontainers.image.version="${BUNDLE_VERSION}"

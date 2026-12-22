@@ -1,7 +1,7 @@
 # Pentium Rust Linux musl toolchain
 
 Self-contained Rust toolchain that cross-compiles **spotsulf** for the legacy
-NOVASULF analyser hardware (AMD Geode LX800, old Celeron): Rust target
+gen2/gen3 analyser hardware (AMD Geode LX800, old Celeron): Rust target
 `i586-unknown-linux-musl`, i.e. a **static 32-bit x86 Linux binary that uses no
 SSE, no SSE2 and no CMOV**. It needs no rustup, no network access and no
 Linux C compiler once extracted. Exact versions and checksums: `MANIFEST.json`.

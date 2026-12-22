@@ -9,7 +9,7 @@ The release workflow publishes the section whose heading matches the tag.
 
 ### Added
 
-- First toolchain bundle to cross-compile spotsulf for the legacy NOVASULF
+- First toolchain bundle to cross-compile spotsulf for the legacy gen2/gen3
   hardware (AMD Geode LX800, old Celeron): target `i586-unknown-linux-musl`,
   static 32-bit x86 binaries without SSE, SSE2 or CMOV.
 - Rust 1.100.1 with rustfmt, clippy, llvm-tools, rust-src and the

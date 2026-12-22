@@ -1,7 +1,7 @@
 # Pentium Rust Linux musl toolchain
 
 Pinned, attested and self-contained toolchain to **cross-compile spotsulf for
-the legacy NOVASULF analyser hardware**: AMD Geode LX800 (no SSE, no SSE2) and
+the legacy gen2/gen3 analyser hardware**: AMD Geode LX800 (no SSE, no SSE2) and
 old Celeron (no SSE2). It produces `i586-unknown-linux-musl` binaries: static,
 32-bit x86, **with no SSE, SSE2 or CMOV instruction**.
 
@@ -102,7 +102,7 @@ gh attestation verify oci://index.docker.io/sctg/pentium-rust-linux-musl-toolcha
 Add `--signer-workflow sctg-development/pentium-rust-linux-musl-toolchain/.github/workflows/ci.yml`
 to `gh attestation verify` to also pin the workflow file that signed it.
 
-## Build spotsulf for the Novasulf
+## Build spotsulf for the gen2/gen3 analysers
 
 With the bundle activated (`env.sh`, `env.ps1` or `env.cmd`), from the
 spotsulf repository:

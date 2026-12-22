@@ -23,7 +23,7 @@ pentium-rust-linux-musl-toolchain-<version>-<host>/
 
 ## Why target i586-unknown-linux-musl
 
-The NOVASULF analysers run an AMD Geode LX800 (no SSE, no SSE2) or an old
+The gen2 and gen3 analysers run an AMD Geode LX800 (no SSE, no SSE2) or an old
 Celeron (SSE but no SSE2). The common denominator is the original Pentium:
 
 - **i586** is the Rust target whose baseline CPU is the Pentium: floating
@@ -55,7 +55,7 @@ macOS, Windows and Linux without Homebrew, MSYS2, a sysroot or Docker.
 The price: a dependency that compiles C code (`cc` build script, `*-sys`
 crate) cannot be built, since there is no i586 C compiler. spotsulf with the
 `pc104` and `optolink` features is pure Rust. `rppal` and `evdev` (feature
-`rpi`) are Raspberry Pi only and are not part of the Novasulf build. If a C
+`rpi`) are Raspberry Pi only and are not part of the gen2/gen3 build. If a C
 dependency ever becomes necessary, add a pinned `zig cc` or clang+musl
 sysroot to the bundle rather than a per-host package.
 
